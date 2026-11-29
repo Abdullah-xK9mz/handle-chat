@@ -166,7 +166,11 @@ export function AuthForm({ mode }: { mode: Mode }) {
                 <X className="size-4" />
               </button>
             </div>
-            <p className="text-sm leading-6 text-[#c7c0b1]">{t.auth.recoveryExplanation}</p>
+          <p className="text-sm leading-6 text-[#c7c0b1]">
+  {t.auth.recoveryExplanationBefore}
+  <a href="https://wa.me/201000334872" target="_blank" rel="noopener noreferrer" className="font-medium text-[#d8c58c] underline underline-offset-2 transition-colors hover:text-[#e8d9a6]">{t.auth.recoveryWhatsApp}</a>
+  {t.auth.recoveryExplanationAfter}
+</p>
             <Button type="button" className="mt-5 w-full" onClick={() => setRecoveryHelpOpen(false)}>{t.auth.recoveryClose}</Button>
           </section>
         </div>
