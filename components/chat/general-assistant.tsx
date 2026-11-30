@@ -55,7 +55,7 @@ type SpeechRecognitionConstructor = new () => SpeechRecognitionLike
 
 const HORDE_CHAT_URL = 'https://oai.aihorde.net/v1/chat/completions'
 const HORDE_IMAGE_API_URL = 'https://aihorde.net/api/v2'
-const HORDE_GUEST_KEY = '0000000000'
+const HORDE_GUEST_KEY = 'AQ.Ab8RN6IL1D659lN_yHCq4KKr_tp5BAFPPuLat6OG_V8euQ9maw'
 const HORDE_IMAGE_MODEL_GROUPS = [
   { models: ['AlbedoBase XL (SDXL)', 'Juggernaut XL', 'DreamShaper XL'], width: 1024, height: 1024 },
   { models: ['Deliberate', 'AbsoluteReality'], width: 512, height: 512 },
