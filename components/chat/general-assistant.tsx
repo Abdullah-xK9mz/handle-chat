@@ -53,23 +53,17 @@ type SpeechRecognitionLike = {
 }
 type SpeechRecognitionConstructor = new () => SpeechRecognitionLike
 
-const HORDE_CHAT_URL = 'https://oai.aihorde.net/v1/chat/completions'
-const HORDE_IMAGE_API_URL = 'https://aihorde.net/api/v2'
-const HORDE_GUEST_KEY = 'AQ.Ab8RN6IL1D659lN_yHCq4KKr_tp5BAFPPuLat6OG_V8euQ9maw'
-const HORDE_IMAGE_MODEL_GROUPS = [
-  { models: ['AlbedoBase XL (SDXL)', 'Juggernaut XL', 'DreamShaper XL'], width: 1024, height: 1024 },
-  { models: ['Deliberate', 'AbsoluteReality'], width: 512, height: 512 },
-]
-const HORDE_IMAGE_NEGATIVE_PROMPT = 'deformed, distorted face, ugly, scary, creepy, bad anatomy, extra limbs, extra fingers, blurry, low quality, mutated, disfigured'
-const HORDE_MODELS = [
-  'koboldcpp/G4-MeroMero-26B-A4B-it-uncensored-heretic',
-  'Qwen/Qwen3.8-Flash-Next',
-]
+// Paste your Google AI Studio key here. Restrict it to your site's domain (HTTP referrers) in Google Cloud Console.
+const GEMINI_API_KEY: string = 'AQ.Ab8RN6L17VNNcnqNwgnvpWpGAG9a1JKmM3OIqN986JhQsfAz1Q'
+const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models'
+const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash']
+const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions'
+// Image models (Nano Banana). Image generation needs billing enabled on the key's Google Cloud project: it is not available on the free tier.
+const GEMINI_IMAGE_MODELS = ['gemini-3.1-flash-lite-image', 'gemini-3.1-flash-image']
 const MAX_QUESTION_LENGTH = 2000
 const MAX_ANSWER_LENGTH = 50_000
 const MAX_HORDE_HISTORY_CHARACTERS = 24_000
 const MAX_HORDE_OUTPUT_TOKENS = 16_384
-const HORDE_VISION_MODELS = ['Qwen/Qwen3.8-Flash-Next']
 const IMAGE_ONLY_DB_MARKER = '\u2063'
 const HISTORY_IMPORT_BATCH_SIZE = 25
 const HISTORY_IMPORT_BATCH_CHARACTERS = 250_000
@@ -662,86 +656,55 @@ function ImageEditorDialog({
   )
 }
 
-function delayWithSignal(milliseconds: number, signal: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException('The request was aborted.', 'AbortError'))
-      return
-    }
-    const timer = window.setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, milliseconds)
-    const onAbort = () => {
-      window.clearTimeout(timer)
-      signal.removeEventListener('abort', onAbort)
-      reject(new DOMException('The request was aborted.', 'AbortError'))
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
-async function generateHordeImage(prompt: string, signal: AbortSignal) {
-  const headers = {
-    apikey: HORDE_GUEST_KEY,
-    'Client-Agent': 'Message:1.0.0:github.com/Abdullah-xK9mz/handle-chat',
-    'Content-Type': 'application/json',
+async function generateGeminiImage(prompt: string, signal: AbortSignal) {
+  if (!GEMINI_API_KEY || GEMINI_API_KEY === 'PUT_YOUR_KEY_HERE') {
+    throw new Error('GEMINI_KEY_MISSING: set GEMINI_API_KEY in components/chat/general-assistant.tsx')
   }
   const cleanPrompt = prompt.replace(/\s+/g, ' ').trim().slice(0, MAX_QUESTION_LENGTH)
   let lastError: unknown
 
-  for (const modelGroup of HORDE_IMAGE_MODEL_GROUPS) {
+  for (const model of GEMINI_IMAGE_MODELS) {
     try {
-      const request = await fetch(HORDE_IMAGE_API_URL + '/generate/async', {
+      const response = await fetch(GEMINI_INTERACTIONS_URL, {
         method: 'POST',
-        headers,
+        headers: {
+          'x-goog-api-key': GEMINI_API_KEY,
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({
-          prompt: cleanPrompt + ' ### ' + HORDE_IMAGE_NEGATIVE_PROMPT,
-          params: {
-            n: 1,
-            width: modelGroup.width,
-            height: modelGroup.height,
-            steps: 28,
-            cfg_scale: 7,
-            karras: true,
-            post_processing: ['GFPGAN'],
-            sampler_name: 'k_euler_a',
-          },
-          models: modelGroup.models,
-          nsfw: false,
-          censor_nsfw: true,
-          r2: true,
-          allow_downgrade: false,
+          model,
+          input: cleanPrompt,
+          response_format: { type: 'image', aspect_ratio: '1:1', image_size: '1K' },
         }),
         signal,
       })
-      if (!request.ok) throw new Error('Image generation request failed (' + request.status + ')')
-      const accepted = await request.json() as { id?: string }
-      if (!accepted.id) throw new Error('Image generation returned no job id')
-
-      const deadline = Date.now() + 5 * 60 * 1000
-      while (Date.now() < deadline) {
-        await delayWithSignal(2_000, signal)
-        const checkResponse = await fetch(HORDE_IMAGE_API_URL + '/generate/check/' + encodeURIComponent(accepted.id), {
-          headers: { apikey: HORDE_GUEST_KEY, 'Client-Agent': headers['Client-Agent'] },
-          signal,
-        })
-        if (!checkResponse.ok) throw new Error('Image generation check failed (' + checkResponse.status + ')')
-        const check = await checkResponse.json() as { done?: boolean; faulted?: boolean }
-        if (check.faulted) throw new Error('Image generation worker failed')
-        if (!check.done) continue
-
-        const statusResponse = await fetch(HORDE_IMAGE_API_URL + '/generate/status/' + encodeURIComponent(accepted.id), {
-          headers: { apikey: HORDE_GUEST_KEY, 'Client-Agent': headers['Client-Agent'] },
-          signal,
-        })
-        if (!statusResponse.ok) throw new Error('Image generation result failed (' + statusResponse.status + ')')
-        const status = await statusResponse.json() as { generations?: Array<{ img?: string }> }
-        const imageUrl = status.generations?.find((generation) => typeof generation.img === 'string')?.img
-        if (!imageUrl) throw new Error('Image generation returned no image')
-        return imageUrl
+      if (!response.ok) {
+        let detail = ''
+        try {
+          const payload = await response.json() as { error?: { message?: string } }
+          detail = payload.error?.message || ''
+        } catch {
+          // The HTTP status alone is enough to try the next model.
+        }
+        const billingHint = response.status === 400 || response.status === 403
+          ? ' (image generation needs billing enabled on the API key project; it is not available on the free tier)'
+          : ''
+        throw new Error(`Image generation failed (${response.status})${detail ? ': ' + detail : ''}${billingHint}`)
       }
-      throw new Error('Image generation timed out')
+      const interaction = await response.json() as {
+        status?: string
+        steps?: Array<{
+          type?: string
+          content?: Array<{ type?: string; data?: string; mime_type?: string }> | { type?: string; data?: string; mime_type?: string }
+        }>
+      }
+      const blocks = (interaction.steps ?? [])
+        .filter((step) => step.type === 'model_output')
+        .flatMap((step) => Array.isArray(step.content) ? step.content : step.content ? [step.content] : [])
+      const imageBlock = blocks.find((block) => block.type === 'image' && typeof block.data === 'string' && block.data.length > 0)
+      if (imageBlock?.data) return `data:${imageBlock.mime_type || 'image/png'};base64,${imageBlock.data}`
+      if (interaction.status && interaction.status !== 'completed') throw new Error(`Image generation ended with status ${interaction.status}`)
+      throw new Error('Image generation returned no image')
     } catch (error) {
       if (signal.aborted) throw error
       lastError = error
@@ -939,13 +902,34 @@ function ensureHistoryClientIds(messages: AiMessage[]) {
   }))
 }
 
-async function streamHordeAnswer(
+type GeminiPart = { text: string } | { inlineData: { mimeType: string; data: string } }
+type GeminiChunk = {
+  error?: { message?: string; code?: number; status?: string }
+  promptFeedback?: { blockReason?: string }
+  candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> }; finishReason?: string }>
+}
+
+function toGeminiParts(content: string | HordeContentPart[]): GeminiPart[] {
+  if (typeof content === 'string') return content ? [{ text: content }] : []
+  const parts: GeminiPart[] = []
+  for (const part of content) {
+    if (part.type === 'text') {
+      if (part.text) parts.push({ text: part.text })
+      continue
+    }
+    const match = /^data:([^;,]+);base64,(.+)$/s.exec(part.image_url.url)
+    if (match) parts.push({ inlineData: { mimeType: match[1], data: match[2] } })
+  }
+  return parts
+}
+
+async function streamGeminiAnswer(
   history: HordeChatMessage[],
   currentDateTime: string,
   onText: (text: string) => void,
   signal: AbortSignal,
   requestedMaxTokens: number,
-  modelsToUse: string[] = HORDE_MODELS,
+  modelsToUse: string[] = GEMINI_MODELS,
 ) {
   const retryDelay = (milliseconds: number) => new Promise<void>((resolve, reject) => {
     if (signal.aborted) {
@@ -975,43 +959,46 @@ async function streamHordeAnswer(
     return Number.isFinite(date) ? Math.max(0, Math.min(15_000, date - Date.now())) : 0
   }
 
-  const requestOnce = async (models: string[], maxTokens: number) => {
-    const response = await fetch(HORDE_CHAT_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${HORDE_GUEST_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      models,
-      messages: [{ role: 'system', content: `${GENERAL_ASSISTANT_INSTRUCTIONS}\n\nCurrent date and time: ${currentDateTime}` }, ...fitHordeHistory(history)],
-      horde: { context_fit: 'truncate_oldest', include_reasoning: false },
-      max_tokens: maxTokens,
-      temperature: 0.4,
-      stream: true,
-    }),
-    signal,
-  })
+  if (!GEMINI_API_KEY || GEMINI_API_KEY === 'PUT_YOUR_KEY_HERE') {
+    throw failure('GEMINI_KEY_MISSING: set GEMINI_API_KEY in components/chat/general-assistant.tsx', false)
+  }
+
+  const requestOnce = async (model: string, maxTokens: number) => {
+    const contents = fitHordeHistory(history)
+      .map((message) => ({ role: message.role === 'assistant' ? 'model' : 'user', parts: toGeminiParts(message.content) }))
+      .filter((message) => message.parts.length > 0)
+    const response = await fetch(`${GEMINI_API_URL}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': GEMINI_API_KEY,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: `${GENERAL_ASSISTANT_INSTRUCTIONS}\n\nCurrent date and time: ${currentDateTime}` }] },
+        contents,
+        generationConfig: {
+          maxOutputTokens: maxTokens,
+          temperature: 0.4,
+        },
+      }),
+      signal,
+    })
 
     if (!response.ok) {
-      const retryHeader = response.headers.get('x-should-retry')
       let detail = `HTTP ${response.status}`
       let providerCode = ''
-      let providerRetryAfter = 0
       try {
         const payload: unknown = await response.json()
-        const parsed = payload as { error?: string | { message?: string; code?: string }; code?: string; metadata?: { rc?: string; retry_after?: number } }
-        const error = parsed?.error
-        detail = typeof error === 'string' ? error : error?.message || detail
-        providerCode = typeof error === 'object' && error?.code ? error.code : parsed?.code || parsed?.metadata?.rc || ''
-        providerRetryAfter = typeof parsed?.metadata?.retry_after === 'number' ? parsed.metadata.retry_after * 1000 : 0
+        const error = (payload as GeminiChunk)?.error
+        detail = error?.message || detail
+        providerCode = error?.status || ''
       } catch {
         // The response body is optional; the HTTP status is enough to choose a retry policy.
       }
-      const canRetry = retryHeader !== 'false' && (response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500 || (response.status === 403 && (providerCode === 'KudosUpfront' || providerCode === 'AnonForbidden')))
-      throw failure(`HORDE_${response.status}: ${detail}`, canRetry, Math.max(waitFromHeader(response.headers.get('retry-after')), providerRetryAfter), providerCode)
+      const canRetry = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500
+      throw failure(`GEMINI_${response.status}: ${detail}`, canRetry, waitFromHeader(response.headers.get('retry-after')), providerCode)
     }
-    if (!response.body) throw failure('HORDE_NO_STREAM', true)
+    if (!response.body) throw failure('GEMINI_NO_STREAM', true)
 
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
@@ -1019,33 +1006,28 @@ async function streamHordeAnswer(
     let answer = ''
     let answerLimitReached = false
     let stoppedAtTokenLimit = false
-    let streamFinished = false
+    let blockedReason = ''
 
     const consumeLine = (line: string) => {
       const trimmed = line.trim()
       if (!trimmed.startsWith('data:')) return
       const payload = trimmed.slice(5).trim()
-      if (!payload) return
-      if (payload === '[DONE]') {
-        streamFinished = true
-        return
-      }
-      let chunk: HordeChunk
+      if (!payload || payload === '[DONE]') return
+      let chunk: GeminiChunk
       try {
-        chunk = JSON.parse(payload) as HordeChunk
+        chunk = JSON.parse(payload) as GeminiChunk
       } catch {
-        // Ignore non-JSON keep-alive lines from the streaming endpoint.
         return
       }
       if (chunk.error) {
-        const detail = typeof chunk.error === 'string' ? chunk.error : chunk.error.message || chunk.error.code || 'Stream error'
-        const code = typeof chunk.error === 'object' ? chunk.error.code || '' : ''
-        throw failure(`HORDE_STREAM: ${detail}`, response.headers.get('x-should-retry') !== 'false', waitFromHeader(response.headers.get('retry-after')), code)
+        throw failure(`GEMINI_STREAM: ${chunk.error.message || chunk.error.status || 'Stream error'}`, true, 0, chunk.error.status || '')
       }
-      if (chunk.choices?.some((choice) => choice.finish_reason === 'length')) stoppedAtTokenLimit = true
-      if (chunk.choices?.some((choice) => choice.finish_reason != null)) streamFinished = true
-      const addition = chunk.choices?.[0]?.delta?.content
-      if (typeof addition === 'string' && addition && !answerLimitReached) {
+      if (chunk.promptFeedback?.blockReason) blockedReason = chunk.promptFeedback.blockReason
+      const candidate = chunk.candidates?.[0]
+      if (candidate?.finishReason === 'MAX_TOKENS') stoppedAtTokenLimit = true
+      if (candidate?.finishReason && candidate.finishReason !== 'STOP' && candidate.finishReason !== 'MAX_TOKENS' && !answer) blockedReason = candidate.finishReason
+      const addition = (candidate?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? '').join('')
+      if (addition && !answerLimitReached) {
         const remainingCharacters = MAX_ANSWER_LENGTH - answer.length
         answer += addition.slice(0, remainingCharacters)
         onText(answer)
@@ -1065,7 +1047,6 @@ async function streamHordeAnswer(
           if (answerLimitReached) break
         }
         if (answerLimitReached) {
-          streamFinished = true
           await reader.cancel().catch(() => undefined)
           break
         }
@@ -1076,39 +1057,34 @@ async function streamHordeAnswer(
       await reader.cancel().catch(() => undefined)
       if (signal.aborted) throw error
       if (error && typeof error === 'object' && 'retryable' in error) throw error
-      throw failure(error instanceof Error ? error.message : 'HORDE_STREAM_INTERRUPTED', true)
+      throw failure(error instanceof Error ? error.message : 'GEMINI_STREAM_INTERRUPTED', true)
     } finally {
       reader.releaseLock()
     }
 
-    if (!answer.trim()) throw failure('HORDE_EMPTY_REPLY', true)
-    if (!streamFinished) throw failure('HORDE_STREAM_INCOMPLETE', true)
+    if (!answer.trim()) throw failure(blockedReason ? `GEMINI_BLOCKED: ${blockedReason}` : 'GEMINI_EMPTY_REPLY', !blockedReason)
     return { text: answer.trim(), stoppedAtTokenLimit }
   }
 
   let lastError: unknown = null
   let maxTokens = requestedMaxTokens
-  let preferAlternateModel = false
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (signal.aborted) throw new DOMException('The request was aborted.', 'AbortError')
     try {
-      // Keep the high-output model after a kudos rejection; rotate on other transient failures.
-      const models = preferAlternateModel ? [...modelsToUse].reverse() : modelsToUse
-      return await requestOnce(models, maxTokens)
+      // Rotate to the fallback model on retries after the first failure.
+      const model = modelsToUse[attempt % modelsToUse.length]
+      return await requestOnce(model, maxTokens)
     } catch (error) {
       if (signal.aborted) throw error
-      const normalizedError = error instanceof TypeError ? failure('HORDE_NETWORK_ERROR', true) : error
+      const normalizedError = error instanceof TypeError ? failure('GEMINI_NETWORK_ERROR', true) : error
       lastError = normalizedError
       if (!retryable(normalizedError) || attempt === 2) break
-      if (normalizedError && typeof normalizedError === 'object' && 'code' in normalizedError && normalizedError.code === 'KudosUpfront') {
-        maxTokens = maxTokens > 4_096 ? 4_096 : maxTokens > 2_048 ? 2_048 : 1_024
-      } else preferAlternateModel = !preferAlternateModel
       onText('')
       const backoff = Math.min(8_000, 1_000 * 2 ** attempt)
       await retryDelay(Math.max(backoff, retryAfter(normalizedError)))
     }
   }
-  throw lastError ?? failure('HORDE_REQUEST_FAILED', false)
+  throw lastError ?? failure('GEMINI_REQUEST_FAILED', false)
 }
 
 export function GeneralAssistant({ onBack, userId, availableConversations }: { onBack: () => void; userId: string; availableConversations: ConversationSummary[] }) {
@@ -1785,7 +1761,7 @@ export function GeneralAssistant({ onBack, userId, availableConversations }: { o
         if (imageGenerationTask) return
         setGeneratingImage(true)
         setAiResponseStarted(false)
-        imageGenerationTask = generateHordeImage(imagePrompt, controller.signal)
+        imageGenerationTask = generateGeminiImage(imagePrompt, controller.signal)
           .then((imageUrl) => ({ imageUrl }))
           .catch((error: unknown) => ({ error }))
           .finally(() => setGeneratingImage(false))
@@ -1796,7 +1772,7 @@ export function GeneralAssistant({ onBack, userId, availableConversations }: { o
             { type: 'image_url', image_url: { url: imageData, detail: 'high' } },
           ]
         : modelQuestion
-      const answerResult = await streamHordeAnswer(
+      const answerResult = await streamGeminiAnswer(
         [...previousHistory, { role: 'user', content: userContent }],
         new Date().toLocaleString('ar-EG', { dateStyle: 'full', timeStyle: 'short' }),
         (body) => {
@@ -1808,7 +1784,7 @@ export function GeneralAssistant({ onBack, userId, availableConversations }: { o
         },
         controller.signal,
         chooseHordeOutputTokens(promptQuestion, modelQuestion),
-        imageData ? HORDE_VISION_MODELS : HORDE_MODELS,
+        GEMINI_MODELS,
       )
       const imagePrompt = extractGeneratedImagePrompt(answerResult.text)
       if (imagePrompt) {
@@ -2196,3 +2172,4 @@ export function GeneralAssistant({ onBack, userId, availableConversations }: { o
     </section>
   )
 }
+
