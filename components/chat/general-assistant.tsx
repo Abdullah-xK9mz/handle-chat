@@ -922,7 +922,7 @@ function toGeminiParts(content: string | HordeContentPart[]): GeminiPart[] {
       if (part.text) parts.push({ text: part.text })
       continue
     }
-    const match = /^data:([^;,]+);base64,(.+)$/s.exec(part.image_url.url)
+    const match = /^data:([^;,]+);base64,([\s\S]+)$/.exec(part.image_url.url)
     if (match) parts.push({ inlineData: { mimeType: match[1], data: match[2] } })
   }
   return parts
