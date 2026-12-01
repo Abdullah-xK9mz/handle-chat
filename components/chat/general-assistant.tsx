@@ -5,7 +5,7 @@ import { ArrowLeft, Copy, Download, Forward, ImagePlus, Info, LoaderCircle, Mess
 import { useI18n } from '@/components/i18n-provider'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { edgeRequest } from '@/lib/supabase'
+import { edgeRequest, getSession, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '@/lib/supabase'
 import { readStoredValue, removeStoredValue, writeStoredValue } from '@/lib/safe-storage'
 import { AI_SPEECH_VOICE_KEY } from '@/lib/chat-preferences'
 import type { ConversationSummary } from './types'
@@ -53,11 +53,18 @@ type SpeechRecognitionLike = {
 }
 type SpeechRecognitionConstructor = new () => SpeechRecognitionLike
 
-// Paste your Google AI Studio key here. Restrict it to your site's domain (HTTP referrers) in Google Cloud Console.
-const GEMINI_API_KEY: string = 'AQ.Ab8RN6L17VNNcnqNwgnvpWpGAG9a1JKmM3OIqN986JhQsfAz1Q'
-const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models'
+// The Gemini key lives only in a Supabase Edge Function secret (GEMINI_API_KEY). It is never in this file.
+const GEMINI_PROXY_URL = `${SUPABASE_URL}/functions/v1/gemini-proxy`
+async function geminiProxyHeaders() {
+  const session = await getSession()
+  if (!session) throw new Error('UNAUTHORIZED')
+  return {
+    apikey: SUPABASE_PUBLISHABLE_KEY,
+    Authorization: `Bearer ${session.access_token}`,
+    'Content-Type': 'application/json',
+  }
+}
 const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash']
-const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions'
 // Image models (Nano Banana). Image generation needs billing enabled on the key's Google Cloud project: it is not available on the free tier.
 const GEMINI_IMAGE_MODELS = ['gemini-3.1-flash-lite-image', 'gemini-3.1-flash-image']
 const MAX_QUESTION_LENGTH = 2000
@@ -657,24 +664,22 @@ function ImageEditorDialog({
 }
 
 async function generateGeminiImage(prompt: string, signal: AbortSignal) {
-  if (!GEMINI_API_KEY || GEMINI_API_KEY === 'PUT_YOUR_KEY_HERE') {
-    throw new Error('GEMINI_KEY_MISSING: set GEMINI_API_KEY in components/chat/general-assistant.tsx')
-  }
   const cleanPrompt = prompt.replace(/\s+/g, ' ').trim().slice(0, MAX_QUESTION_LENGTH)
   let lastError: unknown
 
   for (const model of GEMINI_IMAGE_MODELS) {
     try {
-      const response = await fetch(GEMINI_INTERACTIONS_URL, {
+      const response = await fetch(GEMINI_PROXY_URL, {
         method: 'POST',
-        headers: {
-          'x-goog-api-key': GEMINI_API_KEY,
-          'Content-Type': 'application/json',
-        },
+        headers: await geminiProxyHeaders(),
         body: JSON.stringify({
+          kind: 'image',
           model,
-          input: cleanPrompt,
-          response_format: { type: 'image', aspect_ratio: '1:1', image_size: '1K' },
+          payload: {
+            model,
+            input: cleanPrompt,
+            response_format: { type: 'image', aspect_ratio: '1:1', image_size: '1K' },
+          },
         }),
         signal,
       })
@@ -959,26 +964,23 @@ async function streamGeminiAnswer(
     return Number.isFinite(date) ? Math.max(0, Math.min(15_000, date - Date.now())) : 0
   }
 
-  if (!GEMINI_API_KEY || GEMINI_API_KEY === 'PUT_YOUR_KEY_HERE') {
-    throw failure('GEMINI_KEY_MISSING: set GEMINI_API_KEY in components/chat/general-assistant.tsx', false)
-  }
-
   const requestOnce = async (model: string, maxTokens: number) => {
     const contents = fitHordeHistory(history)
       .map((message) => ({ role: message.role === 'assistant' ? 'model' : 'user', parts: toGeminiParts(message.content) }))
       .filter((message) => message.parts.length > 0)
-    const response = await fetch(`${GEMINI_API_URL}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+    const response = await fetch(GEMINI_PROXY_URL, {
       method: 'POST',
-      headers: {
-        'x-goog-api-key': GEMINI_API_KEY,
-        'Content-Type': 'application/json',
-      },
+      headers: await geminiProxyHeaders(),
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: `${GENERAL_ASSISTANT_INSTRUCTIONS}\n\nCurrent date and time: ${currentDateTime}` }] },
-        contents,
-        generationConfig: {
-          maxOutputTokens: maxTokens,
-          temperature: 0.4,
+        kind: 'stream',
+        model,
+        payload: {
+          systemInstruction: { parts: [{ text: `${GENERAL_ASSISTANT_INSTRUCTIONS}\n\nCurrent date and time: ${currentDateTime}` }] },
+          contents,
+          generationConfig: {
+            maxOutputTokens: maxTokens,
+            temperature: 0.4,
+          },
         },
       }),
       signal,
@@ -1110,7 +1112,6 @@ export function GeneralAssistant({ onBack, userId, availableConversations }: { o
   const [actionNotice, setActionNotice] = useState('')
   const [savedChatsOpen, setSavedChatsOpen] = useState(false)
   const [copiedCodeKey, setCopiedCodeKey] = useState<string | null>(null)
-  const [aiStatusIndex, setAiStatusIndex] = useState(0)
   const [aiResponseStarted, setAiResponseStarted] = useState(false)
   const [generatingImage, setGeneratingImage] = useState(false)
   const [attachedImage, setAttachedImage] = useState<AiImageAttachment | null>(null)
@@ -1200,12 +1201,8 @@ export function GeneralAssistant({ onBack, userId, availableConversations }: { o
 
   useEffect(() => {
     if (!busy) {
-      setAiStatusIndex(0)
       setAiResponseStarted(false)
-      return
     }
-    const statusTimer = window.setInterval(() => setAiStatusIndex((index) => Math.min(index + 1, 3)), 2000)
-    return () => window.clearInterval(statusTimer)
   }, [busy])
 
   useEffect(() => () => {
@@ -1711,7 +1708,6 @@ export function GeneralAssistant({ onBack, userId, availableConversations }: { o
     if (clearDraft) setDraft('')
     setHistoryError(false)
     setSaveError(false)
-    setAiStatusIndex(0)
     setAiResponseStarted(false)
     const exchangeUserId = retryExchange ? String(retryExchange.userMessage.client_id ?? retryExchange.userMessage.id) : crypto.randomUUID()
     const answerId = retryExchange?.answerId ?? crypto.randomUUID()
@@ -2028,7 +2024,7 @@ export function GeneralAssistant({ onBack, userId, availableConversations }: { o
                   {message.pending && !aiResponseStarted && (
                     <div role="status" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
                       <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-primary" />
-                      <span>{generatingImage ? t.chat.ai.imageGenerating : t.chat.ai.waitingStatuses[aiStatusIndex] ?? t.chat.ai.thinking}</span>
+                      <span>{generatingImage ? t.chat.ai.imageGenerating : t.chat.ai.thinking}</span>
                     </div>
                   )}
                   {message.failed && message.retryQuestion && (
@@ -2172,4 +2168,5 @@ export function GeneralAssistant({ onBack, userId, availableConversations }: { o
     </section>
   )
 }
+
 
