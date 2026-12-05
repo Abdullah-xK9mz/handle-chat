@@ -32,6 +32,7 @@ import {
   Users,
   X,
   Video,
+  Wrench,
 } from 'lucide-react'
 import { useI18n } from '@/components/i18n-provider'
 import { Button } from '@/components/ui/button'
@@ -40,6 +41,7 @@ import { errorMessage } from '@/lib/i18n/dictionaries'
 import { closeChatPage, pushChatPage } from '@/lib/chat-pages'
 import { chatRequest, edgeRequest, sendChatMedia } from '@/lib/supabase'
 import { setLocalContactName } from '@/lib/local-contact-names'
+import { openMessageTools } from '@/lib/mx-tools-groups'
 import { cn } from '@/lib/utils'
 import { MessageComposer } from './message-composer'
 import {
@@ -1249,6 +1251,7 @@ export function ConversationView({
                                 <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setReply(message); setOpenMessageActions(null) }}><Reply className="size-3.5" />{t.chat.reply}</button>
                                 <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setSelectedMessageIds((current) => new Set(current).add(message.id)); setOpenMessageActions(null) }}><Check className="size-3.5" />{locale === 'ar' ? 'تحديد الرسالة' : 'Select message'}</button>
                                 <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { void copyMessage(message); setOpenMessageActions(null) }}><Copy className="size-3.5" />{t.chat.copyMessage}</button>
+                                <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setOpenMessageActions(null); openMessageTools(message.id) }}><Wrench className="size-3.5" />{locale === 'ar' ? 'أدوات الرسالة' : 'Message tools'}</button>
                                 {!message.viewOnce && <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setForwarding(message); setBulkForwardIds([]); setOpenMessageActions(null); pushChatPage('forward-message') }}><Forward className="size-3.5" />{t.chat.forwardMessage}</button>}
                                 {mine && message.messageType === 'text' && Date.now() - new Date(message.createdAt).getTime() < 15 * 60_000 && <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setEditingMessageId(message.id); setEditedBody(message.body); setOpenMessageActions(null) }}><Pencil className="size-3.5" />{t.chat.editMessage}</button>}
                                 <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { void runMessageAction('star', message); setOpenMessageActions(null) }}><Star className={cn('size-3.5', message.starredByMe && 'fill-current text-primary')} />{message.starredByMe ? t.chat.unstarMessage : t.chat.starMessage}</button>
@@ -1711,4 +1714,3 @@ export function ConversationView({
     </>
   )
 }
-
