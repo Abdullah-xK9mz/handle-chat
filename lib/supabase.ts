@@ -146,6 +146,30 @@ function saveSession(session: Omit<Session, 'expires_at'> & { expires_at?: numbe
 
 let refreshInFlight: Promise<Session | null> | null = null
 
+const REFRESH_LOCK = 'handle.supabase.refreshLock.v1'
+
+// Two tabs refreshing at the same moment used to rotate the refresh token twice: the
+// loser got signed out. One tab refreshes, the others wait and then reuse its result.
+async function withRefreshLock<T>(task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
+  if (locks?.request) return locks.request(REFRESH_LOCK, task) as Promise<T>
+  const owner = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    if (!readStoredValue(REFRESH_LOCK)) {
+      writeStoredValue(REFRESH_LOCK, owner)
+      if (readStoredValue(REFRESH_LOCK) === owner) {
+        try {
+          return await task()
+        } finally {
+          if (readStoredValue(REFRESH_LOCK) === owner) removeStoredValue(REFRESH_LOCK)
+        }
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+  return task()
+}
+
 async function refreshSession(session: Session): Promise<Session | null> {
   const response = await fetch(
     `${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`,
@@ -171,12 +195,22 @@ async function refreshSession(session: Session): Promise<Session | null> {
 }
 
 export async function getSession(): Promise<Session | null> {
+  if (!pendingRevokeChecked) {
+    pendingRevokeChecked = true
+    void finishPendingRevoke()
+  }
   const session = readSession()
   if (!session) return null
   if (session.expires_at > Math.floor(Date.now() / 1000) + 60) return session
 
   if (!refreshInFlight) {
-    refreshInFlight = refreshSession(session).finally(() => {
+    refreshInFlight = withRefreshLock(async () => {
+      const current = readSession()
+      const stillValid = (candidate: Session | null) =>
+        Boolean(candidate) && (candidate as Session).expires_at > Math.floor(Date.now() / 1000) + 60
+      if (stillValid(current)) return current
+      return refreshSession(current ?? session)
+    }).finally(() => {
       refreshInFlight = null
     })
   }
@@ -251,6 +285,25 @@ export async function createAccount(
   await passwordSignIn(username, password)
 }
 
+const PENDING_REVOKE_KEY = 'handle.supabase.pendingRevoke.v1'
+
+// Revokes the refresh token on the server, not only in this browser. Global scope so a
+// stolen token stops working everywhere, and not just on this device.
+async function revokeSession(accessToken: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${SUPABASE_URL}/auth/v1/logout?scope=global`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${accessToken}`,
+      },
+    })
+    return response.ok || response.status === 401 || response.status === 403
+  } catch {
+    return false
+  }
+}
+
 export async function signOut() {
   let session: Session | null = null
   try {
@@ -258,20 +311,38 @@ export async function signOut() {
   } catch {
     // A stale or unreachable session must not prevent local sign-out.
   }
-  try {
-    if (session) {
-      await fetch(`${SUPABASE_URL}/auth/v1/logout`, {
-        method: 'POST',
-        headers: {
-          apikey: SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${session.access_token}`,
-        },
-      })
+  if (session) {
+    let revoked = await revokeSession(session.access_token)
+    if (!revoked) {
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      revoked = await revokeSession(session.access_token)
     }
+    if (!revoked) {
+      // Offline or the server refused: remember it and try again on the next load while
+      // the token is still valid, so the server does not keep a live token behind us.
+      writeStoredValue(
+        PENDING_REVOKE_KEY,
+        JSON.stringify({ access_token: session.access_token, expires_at: session.expires_at }),
+      )
+    }
+  }
+  removeStoredValue(SESSION_KEY)
+}
+
+let pendingRevokeChecked = false
+
+export async function finishPendingRevoke() {
+  const raw = readStoredValue(PENDING_REVOKE_KEY)
+  if (!raw) return
+  try {
+    const pending = JSON.parse(raw) as { access_token?: string; expires_at?: number }
+    if (!pending.access_token || (pending.expires_at ?? 0) < Math.floor(Date.now() / 1000)) {
+      removeStoredValue(PENDING_REVOKE_KEY)
+      return
+    }
+    if (await revokeSession(pending.access_token)) removeStoredValue(PENDING_REVOKE_KEY)
   } catch {
-    // Sign out locally even when the network is unavailable.
-  } finally {
-    removeStoredValue(SESSION_KEY)
+    removeStoredValue(PENDING_REVOKE_KEY)
   }
 }
 
@@ -529,4 +600,3 @@ export async function chatRequest<T>(
 
   return edgeRequest<T>(payload)
 }
-
