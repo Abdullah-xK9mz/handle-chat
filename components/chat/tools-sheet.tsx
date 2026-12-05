@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { useI18n } from '@/components/i18n-provider'
 import { CHAT_SECTIONS, pickTools, type MxTool } from '@/lib/mx-tools-groups'
@@ -8,7 +8,7 @@ import { useMxTools } from '@/lib/use-mx-tools'
 
 /* The paperclip sheet: Message tools that are used inside a conversation.
    Everything here comes from public/mx-features.js and works locally on the device. */
-export function ToolsSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function ToolsSheet({ open, onClose, leading }: { open: boolean; onClose: () => void; leading?: ReactNode }) {
   const { locale } = useI18n()
   const tools = useMxTools()
   const [query, setQuery] = useState('')
@@ -77,6 +77,7 @@ export function ToolsSheet({ open, onClose }: { open: boolean; onClose: () => vo
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-2">
+          {leading && <div className="mb-3" data-sheet-leading>{leading}</div>}
           {tools.length === 0 && (
             <p className="px-1 py-6 text-center text-xs text-muted-foreground">
               {ar ? 'الأدوات لسه بتحمّل… جرّب تحديث الصفحة لو فضلت فاضية.' : 'Tools are still loading… refresh if this stays empty.'}
