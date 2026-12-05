@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { Archive, ArchiveRestore, BellOff, CircleDashed, Mail, MailOpen, MessageSquareText, MoreHorizontal, Pin, PinOff, Settings, Shield, Sparkles, Star, Trash2, Users } from 'lucide-react'
+import { Archive, ArchiveRestore, BellOff, CircleDashed, Mail, MailOpen, MessageSquareText, MoreHorizontal, Pin, PinOff, Settings, Shield, Sparkles, Star, Trash2, Users, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '@/components/i18n-provider'
 import { LanguageToggle } from '@/components/language-toggle'
@@ -101,6 +101,14 @@ export function Sidebar({
           {currentUser.about && <p className="truncate text-[11px] text-muted-foreground">{currentUser.about}</p>}
         </div>
         <LanguageToggle compact />
+        <Link
+          href="/tools"
+          aria-label={locale === 'ar' ? 'أدوات Message' : 'Message tools'}
+          title={locale === 'ar' ? 'أدوات Message' : 'Message tools'}
+          className={buttonVariants({ variant: 'ghost', size: 'icon' })}
+        >
+          <Wrench />
+        </Link>
         <Link
           href="/settings"
           aria-label={t.chat.settings}
@@ -335,4 +343,3 @@ export function Sidebar({
     </>
   )
 }
-
