@@ -59,6 +59,16 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&display=swap" rel="stylesheet" />
+        {/* Message tools engine: local only, no backend. See public/mx-features.js header for the flags. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              'window.__mxConfig={dock:false,palette:false,composerButtons:false,msgToolbar:false}',
+          }}
+        />
+        <script src={`${publicBasePath}/mx-tools-1-core.js`} defer />
+        <script src={`${publicBasePath}/mx-tools-2-chat.js`} defer />
+        <script src={`${publicBasePath}/mx-tools-3-apps.js`} defer />
       </head>
       <body className="antialiased">
         <PreventPullToRefresh />
@@ -67,4 +77,3 @@ export default function RootLayout({
     </html>
   )
 }
-
