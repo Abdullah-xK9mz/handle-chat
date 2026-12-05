@@ -1089,13 +1089,16 @@ async function streamGeminiAnswer(
   throw lastError ?? failure('GEMINI_REQUEST_FAILED', false)
 }
 
-export function GeneralAssistant({ onBack, userId, availableConversations }: { onBack: () => void; userId: string; availableConversations: ConversationSummary[] }) {
+export function GeneralAssistant({ onBack, userId, availableConversations, seedPrompt }: { onBack: () => void; userId: string; availableConversations: ConversationSummary[]; seedPrompt?: string }) {
   const { t } = useI18n()
   const [savedChats, setSavedChats] = useState<SavedAiChat[]>([])
   const [activeChatId, setActiveChatId] = useState('')
   const [loadedChatId, setLoadedChatId] = useState('')
   const [messages, setMessages] = useState<AiMessage[]>([])
   const [draft, setDraft] = useState('')
+  useEffect(() => {
+    if (seedPrompt) setDraft(seedPrompt)
+  }, [seedPrompt])
   const [historyLoading, setHistoryLoading] = useState(true)
   const [hasMoreHistory, setHasMoreHistory] = useState(false)
   const [olderHistoryLoading, setOlderHistoryLoading] = useState(false)
@@ -2168,5 +2171,4 @@ export function GeneralAssistant({ onBack, userId, availableConversations }: { o
     </section>
   )
 }
-
 
