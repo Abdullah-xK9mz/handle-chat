@@ -12,7 +12,6 @@ import {
   MapPin,
   Mic,
   Paperclip,
-  Plus,
   RotateCw,
   Video,
   SendHorizontal,
@@ -81,7 +80,7 @@ export function MessageComposer({
   const [imageQuality, setImageQuality] = useState(82)
   const [draftReady, setDraftReady] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [, setMenuOpen] = useState(false)
   const [toolsOpen, setToolsOpen] = useState(false)
   const [sendOnEnter, setSendOnEnter] = useState(true)
   const [dialogType, setDialogType] = useState<StructuredType | null>(null)
@@ -182,17 +181,6 @@ export function MessageComposer({
     setMenuOpen(false)
     pushChatPage('structured-message')
   }
-
-  useEffect(() => {
-    if (!menuOpen) return
-    const dismiss = (event: PointerEvent) => {
-      const target = event.target
-      if (target instanceof Element && target.closest('[data-attachment-menu], [data-attachment-menu-trigger]')) return
-      setMenuOpen(false)
-    }
-    document.addEventListener('pointerdown', dismiss)
-    return () => document.removeEventListener('pointerdown', dismiss)
-  }, [menuOpen])
 
   function resize() {
     const el = textareaRef.current
@@ -434,11 +422,22 @@ export function MessageComposer({
     }
   }
 
+  const attachmentActions = (
+    <div className="grid grid-cols-3 gap-1.5" data-attachment-actions>
+      <button type="button" className="flex flex-col items-center gap-1 rounded-xl border bg-background px-2 py-2.5 text-center text-[11px] leading-tight hover:border-primary hover:bg-muted" onClick={() => { setToolsOpen(false); pickAttachment('media') }}><ImagePlus className="size-5" /><span>{t.chat.attachMedia}</span></button>
+      <button type="button" className="flex flex-col items-center gap-1 rounded-xl border bg-background px-2 py-2.5 text-center text-[11px] leading-tight hover:border-primary hover:bg-muted" onClick={() => { setToolsOpen(false); pickAttachment('document') }}><FileText className="size-5" /><span>{t.chat.document}</span></button>
+      <button type="button" disabled={sharingLocation} className="flex flex-col items-center gap-1 rounded-xl border bg-background px-2 py-2.5 text-center text-[11px] leading-tight hover:border-primary hover:bg-muted disabled:opacity-60" onClick={() => { setToolsOpen(false); void shareLocation() }}><MapPin className="size-5" /><span>{sharingLocation ? t.chat.gettingLocation : t.chat.location}</span></button>
+      <button type="button" className="flex flex-col items-center gap-1 rounded-xl border bg-background px-2 py-2.5 text-center text-[11px] leading-tight hover:border-primary hover:bg-muted" onClick={() => { setToolsOpen(false); openStructured('contact') }}><UserRound className="size-5" /><span>{t.chat.contact}</span></button>
+      <button type="button" className="flex flex-col items-center gap-1 rounded-xl border bg-background px-2 py-2.5 text-center text-[11px] leading-tight hover:border-primary hover:bg-muted" onClick={() => { setToolsOpen(false); openStructured('poll') }}><ListPlus className="size-5" /><span>{t.chat.poll}</span></button>
+      <button type="button" className="flex flex-col items-center gap-1 rounded-xl border bg-background px-2 py-2.5 text-center text-[11px] leading-tight hover:border-primary hover:bg-muted" onClick={() => { setToolsOpen(false); openStructured('event') }}><CalendarPlus className="size-5" /><span>{t.chat.event}</span></button>
+    </div>
+  )
+
   const activeError = localError ?? error
 
   return (
     <div className="chat-composer border-t bg-background px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-4">
-      <ToolsSheet open={toolsOpen} onClose={() => setToolsOpen(false)} />
+      <ToolsSheet open={toolsOpen} onClose={() => setToolsOpen(false)} leading={attachmentActions} />
       {activeError && <p role="alert" className="mx-auto mb-2 max-w-3xl text-xs text-destructive">{activeError}</p>}
       {uploadingMedia && <p className="mx-auto mb-2 max-w-3xl text-xs text-muted-foreground" role="status">{t.chat.uploadingMedia}</p>}
       {scheduleOpen && <div className="mx-auto mb-2 flex max-w-3xl items-center gap-2 rounded-xl border bg-muted/50 p-2"><Clock className="size-4 shrink-0 text-primary" /><input type="datetime-local" value={scheduledFor} min={(() => { const date = new Date(Date.now() + 60_000); date.setMinutes(date.getMinutes() - date.getTimezoneOffset()); return date.toISOString().slice(0, 16) })()} onChange={(event) => setScheduledFor(event.target.value)} aria-label={locale === 'ar' ? 'موعد الإرسال' : 'Send time'} className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-2 text-sm" /><Button type="button" size="sm" disabled={!value.trim() || !scheduledFor || pending || Boolean(file)} onClick={() => void scheduleMessage()}>{locale === 'ar' ? 'جدولة' : 'Schedule'}</Button><Button type="button" size="icon" variant="ghost" aria-label={t.chat.cancel} onClick={() => setScheduleOpen(false)}><X className="size-4" /></Button></div>}
@@ -458,19 +457,6 @@ export function MessageComposer({
         <input ref={mediaRef} type="file" accept="image/*,video/*" className="sr-only" tabIndex={-1} onChange={(event) => { handleFile(event.target.files?.[0] ?? null); event.target.value = '' }} />
         <input ref={documentRef} type="file" accept=".pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,application/pdf,text/plain,text/csv,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation" className="sr-only" tabIndex={-1} onChange={(event) => { handleFile(event.target.files?.[0] ?? null); event.target.value = '' }} />
         <Button type="button" variant="outline" size="icon-lg" disabled={pending || recording} className="size-10 shrink-0 rounded-full" aria-label={locale === 'ar' ? 'أدوات المحادثة' : 'Chat tools'} title={locale === 'ar' ? 'أدوات المحادثة' : 'Chat tools'} data-chat-tools-trigger onClick={() => setToolsOpen(true)}><Paperclip /></Button>
-        <div className="relative shrink-0">
-          <Button type="button" variant="outline" size="icon-lg" disabled={pending || recording || sharingLocation} className="size-10 rounded-full" aria-label={t.chat.attachmentMenu} title={t.chat.attachmentMenu} data-attachment-menu-trigger onClick={() => setMenuOpen((open) => !open)}><Plus /></Button>
-          {menuOpen && (
-            <div data-attachment-menu className="absolute bottom-full start-0 z-20 mb-2 grid min-w-52 gap-1 rounded-xl border bg-popover p-2 shadow-xl">
-              <button type="button" className="flex items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-muted" onClick={() => pickAttachment('media')}><ImagePlus className="size-4" />{t.chat.attachMedia}</button>
-              <button type="button" className="flex items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-muted" onClick={() => pickAttachment('document')}><FileText className="size-4" />{t.chat.document}</button>
-              <button type="button" disabled={sharingLocation} className="flex items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-muted disabled:opacity-60" onClick={() => void shareLocation()}><MapPin className="size-4" />{sharingLocation ? t.chat.gettingLocation : t.chat.location}</button>
-              <button type="button" className="flex items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-muted" onClick={() => openStructured('contact')}><UserRound className="size-4" />{t.chat.contact}</button>
-              <button type="button" className="flex items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-muted" onClick={() => openStructured('poll')}><ListPlus className="size-4" />{t.chat.poll}</button>
-              <button type="button" className="flex items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-muted" onClick={() => openStructured('event')}><CalendarPlus className="size-4" />{t.chat.event}</button>
-            </div>
-          )}
-        </div>
         <label htmlFor="message" className="sr-only">{t.chat.messageLabel}</label>
         <textarea
           id="message"
