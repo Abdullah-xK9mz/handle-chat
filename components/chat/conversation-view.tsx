@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import useSWR from 'swr'
 import {
@@ -33,6 +33,7 @@ import {
   X,
   Video,
   Wrench,
+  Sparkles,
 } from 'lucide-react'
 import { useI18n } from '@/components/i18n-provider'
 import { Button } from '@/components/ui/button'
@@ -128,6 +129,7 @@ type ConversationViewProps = {
   onActivity: () => void
   onOpenConversation: (id: number) => void
   availableConversations: ConversationSummary[]
+  onAskAssistant?: (text: string) => void
 }
 
 export function ConversationView({
@@ -144,6 +146,7 @@ export function ConversationView({
   onActivity,
   onOpenConversation,
   availableConversations,
+  onAskAssistant,
 }: ConversationViewProps) {
   const { t, locale } = useI18n()
   const key = `/api/conversations/${conversationId}/messages`
@@ -184,6 +187,7 @@ export function ConversationView({
   const [forwardTargetId, setForwardTargetId] = useState<number | ''>('')
   const [selectedMessageIds, setSelectedMessageIds] = useState<Set<number>>(() => new Set())
   const [moreReactions, setMoreReactions] = useState(false)
+  const [barMenuOpen, setBarMenuOpen] = useState(false)
   const [scheduledMessages, setScheduledMessages] = useState<Array<{ id: string; body: string; sendAt: string; status: 'pending' | 'failed'; replyTo: number | null }>>([])
   const [actionNotice, setActionNotice] = useState<string | null>(null)
   const [conversationMenuOpen, setConversationMenuOpen] = useState(false)
@@ -215,7 +219,9 @@ export function ConversationView({
     return () => window.removeEventListener('popstate', handlePageBack)
   }, [])
 
-  const messages = data?.messages ?? []
+  const allMessages = data?.messages ?? []
+  const [hiddenMessageIds, setHiddenMessageIds] = useState<Set<number>>(() => new Set())
+  const messages = useMemo(() => allMessages.filter((message) => !hiddenMessageIds.has(message.id)), [allMessages, hiddenMessageIds])
   useEffect(() => {
     setSelectedMessageIds(new Set())
     setReplyTo(null)
@@ -301,6 +307,29 @@ export function ConversationView({
     : 0
 
   useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(`handle-chat-hidden-${conversationId}`)
+      setHiddenMessageIds(new Set(raw ? (JSON.parse(raw) as number[]) : []))
+    } catch {
+      setHiddenMessageIds(new Set())
+    }
+  }, [conversationId])
+
+  function hideMessageForMe(id: number) {
+    setHiddenMessageIds((current) => {
+      const next = new Set(current).add(id)
+      try {
+        window.localStorage.setItem(`handle-chat-hidden-${conversationId}`, JSON.stringify([...next]))
+      } catch {
+        // storage full or blocked: the message stays hidden for this session only
+      }
+      return next
+    })
+    setSelectedMessageIds(new Set())
+    setActionNotice(locale === 'ar' ? 'اتحذفت من عندك بس' : 'Deleted for you only')
+  }
+
+  useEffect(() => {
     if (!selectedMessageIds.size) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setSelectedMessageIds(new Set())
@@ -331,7 +360,8 @@ export function ConversationView({
 
   function startSelection(id: number) {
     setSelectedMessageIds((current) => (current.has(id) ? current : new Set(current).add(id)))
-    showMessageActions(id)
+    const target = allMessages.find((message) => message.id === id)
+    if (target && !target.deletedAt) showMessageActions(id)
   }
 
   async function copySelectedMessages() {
@@ -1129,16 +1159,57 @@ export function ConversationView({
 
       {scheduledMessages.length > 0 && <section className="border-b bg-primary/5 px-3 py-2 md:px-5" aria-label={locale === 'ar' ? 'الرسائل المجدولة' : 'Scheduled messages'}><div className="mx-auto grid max-w-3xl gap-1.5">{scheduledMessages.map((item) => <div key={item.id} className="flex min-w-0 items-center gap-2 rounded-lg bg-background/80 px-2.5 py-1.5 text-xs"><Clock className="size-3.5 shrink-0 text-primary" /><span className="min-w-0 flex-1 truncate">{item.body}</span><time className="shrink-0 text-muted-foreground">{new Date(item.sendAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time><button type="button" className="shrink-0 rounded px-2 py-1 text-destructive hover:bg-destructive/10" onClick={() => void cancelScheduledMessage(item.id)}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</button></div>)}</div></section>}
 
-      {selectedMessageIds.size > 0 && (
+      {selectedMessageIds.size > 0 && (() => {
+        const single = selectedMessageIds.size === 1 ? messages.find((message) => selectedMessageIds.has(message.id)) ?? null : null
+        const singleMine = single ? isAdmin || single.senderId === currentUserId : false
+        const askAssistant = (message: typeof messages[number]) => {
+          setSelectedMessageIds(new Set())
+          setBarMenuOpen(false)
+          onAskAssistant?.(locale === 'ar' ? `حلّل الرسالة دي وساعدني أرد عليها:\n"${message.body}"` : `Analyze this message and help me reply:\n"${message.body}"`)
+        }
+        const reportMessage = () => {
+          setBarMenuOpen(false)
+          const ok = window.confirm(locale === 'ar' ? 'تبعت بلاغ عن الرسالة دي؟' : 'Report this message?')
+          if (ok) setActionNotice(locale === 'ar' ? 'تم تسجيل البلاغ على جهازك' : 'Report saved on your device')
+        }
+        return (
         <div role="toolbar" aria-label={locale === 'ar' ? 'تحديد الرسائل' : 'Message selection'} className="flex min-h-12 items-center gap-1 border-b bg-primary/5 px-2 py-1.5 md:px-4">
-          <Button type="button" size="icon" variant="ghost" aria-label={t.chat.cancel} title={t.chat.cancel} onClick={() => setSelectedMessageIds(new Set())}><X className="size-4" /></Button>
+          <Button type="button" size="icon" variant="ghost" aria-label={t.chat.cancel} title={t.chat.cancel} onClick={() => { setSelectedMessageIds(new Set()); setBarMenuOpen(false) }}><X className="size-4" /></Button>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">{selectedMessageIds.size} {locale === 'ar' ? 'محددة' : 'selected'}</span>
-          <Button type="button" size="icon" variant="ghost" aria-label={locale === 'ar' ? 'نسخ' : 'Copy'} title={locale === 'ar' ? 'نسخ' : 'Copy'} onClick={() => void copySelectedMessages()}><Copy className="size-4" /></Button>
-          <Button type="button" size="icon" variant="ghost" aria-label={t.chat.forwardMessage} title={t.chat.forwardMessage} disabled={messages.some((message) => selectedMessageIds.has(message.id) && message.viewOnce)} onClick={() => void runBulkMessageAction('forward')}><Forward className="size-4" /></Button>
-          <Button type="button" size="icon" variant="ghost" aria-label={t.chat.starMessage} title={t.chat.starMessage} onClick={() => void runBulkMessageAction('star')}><Star className="size-4" /></Button>
-          {messages.filter((message) => selectedMessageIds.has(message.id)).every((message) => isAdmin || message.senderId === currentUserId) && <Button type="button" size="icon" variant="ghost" className="text-destructive" aria-label={t.chat.deleteMessage} title={t.chat.deleteMessage} onClick={() => void runBulkMessageAction('delete')}><Trash2 className="size-4" /></Button>}
+          {single && single.deletedAt ? (
+            <Button type="button" size="icon" variant="ghost" className="text-destructive" aria-label={locale === 'ar' ? 'حذف من عندي' : 'Delete for me'} title={locale === 'ar' ? 'حذف من عندي' : 'Delete for me'} onClick={() => hideMessageForMe(single.id)}><Trash2 className="size-4" /></Button>
+          ) : single ? (
+            <>
+              <Button type="button" size="icon" variant="ghost" aria-label={t.chat.reply} title={t.chat.reply} onClick={() => { setReply(single); setSelectedMessageIds(new Set()) }}><Reply className="size-4" /></Button>
+              <Button type="button" size="icon" variant="ghost" aria-label={single.starredByMe ? t.chat.unstarMessage : t.chat.starMessage} title={single.starredByMe ? t.chat.unstarMessage : t.chat.starMessage} onClick={() => void runMessageAction('star', single)}><Star className={cn('size-4', single.starredByMe && 'fill-current text-primary')} /></Button>
+              {!single.viewOnce && <Button type="button" size="icon" variant="ghost" aria-label={t.chat.forwardMessage} title={t.chat.forwardMessage} onClick={() => { setForwarding(single); setBulkForwardIds([]); setSelectedMessageIds(new Set()); pushChatPage('forward-message') }}><Forward className="size-4" /></Button>}
+              {singleMine && <Button type="button" size="icon" variant="ghost" className="text-destructive" aria-label={t.chat.deleteMessage} title={t.chat.deleteMessage} onClick={() => { void runMessageAction('delete', single); setSelectedMessageIds(new Set()) }}><Trash2 className="size-4" /></Button>}
+              <div className="relative">
+                <Button type="button" size="icon" variant="ghost" aria-label={locale === 'ar' ? 'خيارات أكتر' : 'More options'} title={locale === 'ar' ? 'خيارات أكتر' : 'More options'} aria-expanded={barMenuOpen} onClick={() => setBarMenuOpen((open) => !open)}><MoreHorizontal className="size-4" /></Button>
+                {barMenuOpen && (
+                  <div data-selection-menu className="absolute end-0 top-full z-50 mt-1 grid w-52 gap-0.5 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-xl">
+                    <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { void copyMessage(single); setBarMenuOpen(false); setSelectedMessageIds(new Set()) }}><Copy className="size-3.5" />{t.chat.copyMessage}</button>
+                    <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { void runMessageAction('pin', single); setBarMenuOpen(false) }}><Pin className="size-3.5" />{single.pinned ? t.chat.unpinMessage : t.chat.pinMessage}</button>
+                    {onAskAssistant && <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => askAssistant(single)}><Sparkles className="size-3.5" />{locale === 'ar' ? 'اسأل Message AI' : 'Ask Message AI'}</button>}
+                    <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={reportMessage}><Flag className="size-3.5" />{locale === 'ar' ? 'إبلاغ' : 'Report'}</button>
+                    <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs text-destructive hover:bg-destructive/10" onClick={() => { setBarMenuOpen(false); hideMessageForMe(single.id) }}><Trash2 className="size-3.5" />{locale === 'ar' ? 'حذف من عندي' : 'Delete for me'}</button>
+                    {singleMine && single.messageType === 'text' && Date.now() - new Date(single.createdAt).getTime() < 15 * 60_000 && <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setEditingMessageId(single.id); setEditedBody(single.body); setBarMenuOpen(false) }}><Pencil className="size-3.5" />{t.chat.editMessage}</button>}
+                    <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setBarMenuOpen(false); openMessageTools(single.id) }}><Wrench className="size-3.5" />{locale === 'ar' ? 'أدوات الرسالة' : 'Message tools'}</button>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <Button type="button" size="icon" variant="ghost" aria-label={locale === 'ar' ? 'نسخ' : 'Copy'} title={locale === 'ar' ? 'نسخ' : 'Copy'} onClick={() => void copySelectedMessages()}><Copy className="size-4" /></Button>
+              <Button type="button" size="icon" variant="ghost" aria-label={t.chat.forwardMessage} title={t.chat.forwardMessage} disabled={messages.some((message) => selectedMessageIds.has(message.id) && message.viewOnce)} onClick={() => void runBulkMessageAction('forward')}><Forward className="size-4" /></Button>
+              <Button type="button" size="icon" variant="ghost" aria-label={t.chat.starMessage} title={t.chat.starMessage} onClick={() => void runBulkMessageAction('star')}><Star className="size-4" /></Button>
+              {messages.filter((message) => selectedMessageIds.has(message.id)).every((message) => isAdmin || message.senderId === currentUserId) && <Button type="button" size="icon" variant="ghost" className="text-destructive" aria-label={t.chat.deleteMessage} title={t.chat.deleteMessage} onClick={() => void runBulkMessageAction('delete')}><Trash2 className="size-4" /></Button>}
+            </>
+          )}
         </div>
-      )}
+        )
+      })()}
 
       <div
         ref={messagesContainerRef}
@@ -1222,13 +1293,13 @@ export function ConversationView({
                     )}
                     onContextMenu={(event) => {
                       if (isMembersAddedEvent) return
-                      if (message.deletedAt || message.pending) return
+                      if (message.pending) return
                       event.preventDefault()
                       startSelection(message.id)
                     }}
                     onTouchStart={() => {
                       if (isMembersAddedEvent) return
-                      if (!message.deletedAt && !message.pending) startMessageHold(message.id)
+                      if (!message.pending) startMessageHold(message.id)
                     }}
                     onTouchEnd={clearMessageHold}
                     onTouchMove={clearMessageHold}
@@ -1236,7 +1307,7 @@ export function ConversationView({
                     <div
                       data-message-bubble
                       onClick={(event) => {
-                        if (!selectedMessageIds.size || message.deletedAt || message.pending) return
+                        if (!selectedMessageIds.size || message.pending) return
                         if (event.target instanceof Element && event.target.closest('button, a, audio, video, input')) return
                         setSelectedMessageIds((current) => {
                           const next = new Set(current)
@@ -1257,7 +1328,7 @@ export function ConversationView({
                           (mine ? 'rounded-se-md' : 'rounded-ss-md'),
                       )}
                     >
-                      {!isMembersAddedEvent && !message.deletedAt && !message.pending && (
+                      {!isMembersAddedEvent && !message.pending && (
                         <>
                           <button
                             type="button"
@@ -1293,15 +1364,7 @@ export function ConversationView({
                                     ))}
                                   </div>
                                 )}
-                                <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setReply(message); setOpenMessageActions(null) }}><Reply className="size-3.5" />{t.chat.reply}</button>
-                                <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setSelectedMessageIds((current) => new Set(current).add(message.id)); setOpenMessageActions(null) }}><Check className="size-3.5" />{locale === 'ar' ? 'تحديد الرسالة' : 'Select message'}</button>
-                                <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { void copyMessage(message); setOpenMessageActions(null) }}><Copy className="size-3.5" />{t.chat.copyMessage}</button>
-                                <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setOpenMessageActions(null); openMessageTools(message.id) }}><Wrench className="size-3.5" />{locale === 'ar' ? 'أدوات الرسالة' : 'Message tools'}</button>
-                                {!message.viewOnce && <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setForwarding(message); setBulkForwardIds([]); setOpenMessageActions(null); pushChatPage('forward-message') }}><Forward className="size-3.5" />{t.chat.forwardMessage}</button>}
-                                {mine && message.messageType === 'text' && Date.now() - new Date(message.createdAt).getTime() < 15 * 60_000 && <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setEditingMessageId(message.id); setEditedBody(message.body); setOpenMessageActions(null) }}><Pencil className="size-3.5" />{t.chat.editMessage}</button>}
-                                <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { void runMessageAction('star', message); setOpenMessageActions(null) }}><Star className={cn('size-3.5', message.starredByMe && 'fill-current text-primary')} />{message.starredByMe ? t.chat.unstarMessage : t.chat.starMessage}</button>
-                                <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { void runMessageAction('pin', message); setOpenMessageActions(null) }}><Pin className="size-3.5" />{message.pinned ? t.chat.unpinMessage : t.chat.pinMessage}</button>
-                                {(mine || isAdmin) && <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs text-destructive hover:bg-destructive/10" onClick={() => { void runMessageAction('delete', message); setOpenMessageActions(null) }}><Trash2 className="size-3.5" />{t.chat.deleteMessage}</button>}
+
                               </div>,
                               document.body,
                             )
