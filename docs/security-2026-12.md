@@ -24,6 +24,14 @@ remembers the access token and retries on the next page load while the token is 
 The local session is still cleared either way, so the person is signed out of the device
 immediately.
 
+What that does and does not do: global scope revokes the refresh tokens for every session on
+the account, so a copied refresh token cannot mint a new access token. An access token that
+was already issued is a signed JWT and stays usable until it expires, an hour by default;
+this call does not revoke it. The edge function asks `/auth/v1/user` on every request and
+current Supabase versions refuse a token whose session was revoked, so the window is usually
+shorter than an hour in this app, but the guarantee to rely on is the refresh-token
+revocation, not the access token dying at once.
+
 ## 3. Device bans could be skipped by sending a new device id
 `supabase/migrations/20261205000001_security_events.sql` adds (does not change anything
 existing) a `security_events` table plus two functions: one to log an event with account,
