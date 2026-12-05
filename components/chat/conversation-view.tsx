@@ -1755,7 +1755,7 @@ export function ConversationView({
                   <div className="mb-3 rounded-xl border p-3">
                     <h4 className="mb-2 text-xs font-medium text-muted-foreground">{t.chat.sharedLinks}</h4>
                     <ul className="grid gap-1">
-                      {sharedLinks.map((item, index) => <li key={`${item.messageId}-${index}`}><a href={item.url} target="_blank" rel="noreferrer" className="block truncate text-sm text-primary underline">{item.url}</a></li>)}
+                      {sharedLinks.map((item, index) => <li key={`${item.messageId}-${index}`}><a href={item.url} target="_blank" rel="noopener noreferrer" className="block truncate text-sm text-primary underline">{item.url}</a></li>)}
                     </ul>
                   </div>
                 )}
