@@ -26,6 +26,7 @@ export function ChatApp({ currentUser }: { currentUser: CurrentUser }) {
   const [activeId, setActiveId] = useState<number | null>(null)
   const activeIdRef = useRef<number | null>(null)
   const [section, setSection] = useState<SidebarSection>('chats')
+  const [assistantSeed, setAssistantSeed] = useState('')
   const [contactNames, setContactNames] = useState<Record<string, string>>({})
   const [joinNotice, setJoinNotice] = useState<string | null>(null)
   const deepLinkHandled = useRef(false)
@@ -336,9 +337,10 @@ export function ChatApp({ currentUser }: { currentUser: CurrentUser }) {
               onActivity={() => mutate()}
               onOpenConversation={openConversation}
               availableConversations={conversations}
+              onAskAssistant={(text) => { setAssistantSeed(text); changeSection('assistant') }}
             />
           ) : section === 'assistant' ? (
-            <GeneralAssistant key={profile.id} userId={profile.id} availableConversations={conversations} onBack={() => changeSection('chats')} />
+            <GeneralAssistant key={profile.id} userId={profile.id} availableConversations={conversations} seedPrompt={assistantSeed} onBack={() => changeSection('chats')} />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
               <div className="flex size-16 items-center justify-center rounded-3xl bg-secondary text-primary">
@@ -357,4 +359,3 @@ export function ChatApp({ currentUser }: { currentUser: CurrentUser }) {
     </div>
   )
 }
-
