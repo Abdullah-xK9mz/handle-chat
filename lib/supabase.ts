@@ -287,8 +287,9 @@ export async function createAccount(
 
 const PENDING_REVOKE_KEY = 'handle.supabase.pendingRevoke.v1'
 
-// Revokes the refresh token on the server, not only in this browser. Global scope so a
-// stolen token stops working everywhere, and not just on this device.
+// Revokes the refresh tokens for every session on the account, not only this browser.
+// An access token that was already issued stays valid until it expires (an hour by default):
+// this call does not revoke it, so it is the refresh token that is guaranteed dead.
 async function revokeSession(accessToken: string): Promise<boolean> {
   try {
     const response = await fetch(`${SUPABASE_URL}/auth/v1/logout?scope=global`, {
