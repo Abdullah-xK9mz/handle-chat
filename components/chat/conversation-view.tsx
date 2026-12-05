@@ -65,7 +65,8 @@ const DEFAULT_GROUP_SETTINGS: GroupSettings = {
   editGroup: 'admins',
 }
 
-const MESSAGE_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '👏'] as const
+const MESSAGE_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '😟', '😭'] as const
+const MORE_REACTIONS = ['👏', '🎉', '💯', '🤝', '😍', '🤔', '😅', '😡', '🥰', '😴', '🤯', '🙄', '😬', '🤗', '👌', '✌️', '💪', '🫡', '🤲', '☝️', '👀', '✅', '❌', '⭐'] as const
 
 function renderMessageText(text: string): ReactNode[] {
   const parts: ReactNode[] = []
@@ -182,6 +183,7 @@ export function ConversationView({
   const [bulkForwardIds, setBulkForwardIds] = useState<number[]>([])
   const [forwardTargetId, setForwardTargetId] = useState<number | ''>('')
   const [selectedMessageIds, setSelectedMessageIds] = useState<Set<number>>(() => new Set())
+  const [moreReactions, setMoreReactions] = useState(false)
   const [scheduledMessages, setScheduledMessages] = useState<Array<{ id: string; body: string; sendAt: string; status: 'pending' | 'failed'; replyTo: number | null }>>([])
   const [actionNotice, setActionNotice] = useState<string | null>(null)
   const [conversationMenuOpen, setConversationMenuOpen] = useState(false)
@@ -298,10 +300,19 @@ export function ConversationView({
     ? new Date(data.otherLastDeliveredAt).getTime()
     : 0
 
+  useEffect(() => {
+    if (!selectedMessageIds.size) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedMessageIds(new Set())
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selectedMessageIds])
+
   function startMessageHold(id: number) {
     if (holdTimer.current !== null) window.clearTimeout(holdTimer.current)
     holdTimer.current = window.setTimeout(() => {
-      showMessageActions(id)
+      startSelection(id)
     }, 500)
   }
 
@@ -316,6 +327,23 @@ export function ConversationView({
       left: Math.max(12, Math.min(document.documentElement.dir === 'rtl' ? rect.right - 208 : rect.left, window.innerWidth - 220)),
     })
     setOpenMessageActions(id)
+  }
+
+  function startSelection(id: number) {
+    setSelectedMessageIds((current) => (current.has(id) ? current : new Set(current).add(id)))
+    showMessageActions(id)
+  }
+
+  async function copySelectedMessages() {
+    const selected = messages.filter((message) => selectedMessageIds.has(message.id) && !message.deletedAt)
+    if (!selected.length) return
+    try {
+      await navigator.clipboard.writeText(selected.map((message) => message.body).filter(Boolean).join('\n'))
+      setActionNotice(locale === 'ar' ? 'تم نسخ الرسائل' : 'Messages copied')
+      setSelectedMessageIds(new Set())
+    } catch {
+      setSendError(t.errors.GENERIC)
+    }
   }
 
   useLayoutEffect(() => {
@@ -1101,7 +1129,16 @@ export function ConversationView({
 
       {scheduledMessages.length > 0 && <section className="border-b bg-primary/5 px-3 py-2 md:px-5" aria-label={locale === 'ar' ? 'الرسائل المجدولة' : 'Scheduled messages'}><div className="mx-auto grid max-w-3xl gap-1.5">{scheduledMessages.map((item) => <div key={item.id} className="flex min-w-0 items-center gap-2 rounded-lg bg-background/80 px-2.5 py-1.5 text-xs"><Clock className="size-3.5 shrink-0 text-primary" /><span className="min-w-0 flex-1 truncate">{item.body}</span><time className="shrink-0 text-muted-foreground">{new Date(item.sendAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time><button type="button" className="shrink-0 rounded px-2 py-1 text-destructive hover:bg-destructive/10" onClick={() => void cancelScheduledMessage(item.id)}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</button></div>)}</div></section>}
 
-      {selectedMessageIds.size > 0 && <div className="flex min-h-11 items-center gap-2 border-b bg-primary/5 px-3 py-1.5 md:px-5"><span className="min-w-0 flex-1 text-xs font-medium">{selectedMessageIds.size} {locale === 'ar' ? 'رسائل محددة' : 'selected'}</span><Button type="button" size="sm" variant="outline" onClick={() => void runBulkMessageAction('star')}><Star className="me-1 size-3.5" />{locale === 'ar' ? 'تمييز' : 'Star'}</Button><Button type="button" size="sm" variant="outline" disabled={messages.some((message) => selectedMessageIds.has(message.id) && message.viewOnce)} title={locale === 'ar' ? 'لا يمكن إعادة توجيه عرض مرة واحدة.' : 'View-once media cannot be forwarded.'} onClick={() => void runBulkMessageAction('forward')}><Forward className="me-1 size-3.5" />{locale === 'ar' ? 'إعادة توجيه' : 'Forward'}</Button>{messages.filter((message) => selectedMessageIds.has(message.id)).every((message) => isAdmin || message.senderId === currentUserId) && <Button type="button" size="sm" variant="outline" className="text-destructive" onClick={() => void runBulkMessageAction('delete')}><Trash2 className="me-1 size-3.5" />{locale === 'ar' ? 'حذف' : 'Delete'}</Button>}<Button type="button" size="icon" variant="ghost" aria-label={t.chat.cancel} onClick={() => setSelectedMessageIds(new Set())}><X className="size-4" /></Button></div>}
+      {selectedMessageIds.size > 0 && (
+        <div role="toolbar" aria-label={locale === 'ar' ? 'تحديد الرسائل' : 'Message selection'} className="flex min-h-12 items-center gap-1 border-b bg-primary/5 px-2 py-1.5 md:px-4">
+          <Button type="button" size="icon" variant="ghost" aria-label={t.chat.cancel} title={t.chat.cancel} onClick={() => setSelectedMessageIds(new Set())}><X className="size-4" /></Button>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{selectedMessageIds.size} {locale === 'ar' ? 'محددة' : 'selected'}</span>
+          <Button type="button" size="icon" variant="ghost" aria-label={locale === 'ar' ? 'نسخ' : 'Copy'} title={locale === 'ar' ? 'نسخ' : 'Copy'} onClick={() => void copySelectedMessages()}><Copy className="size-4" /></Button>
+          <Button type="button" size="icon" variant="ghost" aria-label={t.chat.forwardMessage} title={t.chat.forwardMessage} disabled={messages.some((message) => selectedMessageIds.has(message.id) && message.viewOnce)} onClick={() => void runBulkMessageAction('forward')}><Forward className="size-4" /></Button>
+          <Button type="button" size="icon" variant="ghost" aria-label={t.chat.starMessage} title={t.chat.starMessage} onClick={() => void runBulkMessageAction('star')}><Star className="size-4" /></Button>
+          {messages.filter((message) => selectedMessageIds.has(message.id)).every((message) => isAdmin || message.senderId === currentUserId) && <Button type="button" size="icon" variant="ghost" className="text-destructive" aria-label={t.chat.deleteMessage} title={t.chat.deleteMessage} onClick={() => void runBulkMessageAction('delete')}><Trash2 className="size-4" /></Button>}
+        </div>
+      )}
 
       <div
         ref={messagesContainerRef}
@@ -1187,7 +1224,7 @@ export function ConversationView({
                       if (isMembersAddedEvent) return
                       if (message.deletedAt || message.pending) return
                       event.preventDefault()
-                      showMessageActions(message.id)
+                      startSelection(message.id)
                     }}
                     onTouchStart={() => {
                       if (isMembersAddedEvent) return
@@ -1224,7 +1261,7 @@ export function ConversationView({
                         <>
                           <button
                             type="button"
-                            className="absolute end-1 top-1 hidden size-6 items-center justify-center rounded-full bg-background/70 text-muted-foreground hover:bg-background focus-visible:flex md:flex"
+                            className={cn('absolute end-1 top-1 size-6 items-center justify-center rounded-full bg-background/70 text-muted-foreground hover:bg-background focus-visible:flex', selectedMessageIds.size ? 'hidden' : 'hidden md:flex')}
                             aria-label={t.chat.messageActions}
                             title={t.chat.messageActions}
                             data-message-action-trigger
@@ -1243,11 +1280,19 @@ export function ConversationView({
                                 style={{ top: messageActionPosition.top, left: messageActionPosition.left }}
                                 className="fixed z-[100] grid w-52 max-w-[calc(100vw-1.5rem)] max-h-[min(60dvh,22rem)] gap-0.5 overflow-y-auto rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-xl"
                               >
-                                <div className="grid grid-cols-4 gap-0.5 border-b pb-1" role="group" aria-label={t.chat.messageReactions}>
+                                <div className="grid grid-cols-5 gap-0.5 border-b pb-1" role="group" aria-label={t.chat.messageReactions}>
                                   {MESSAGE_REACTIONS.map((emoji) => (
                                     <button key={emoji} type="button" className="rounded-lg px-1 py-1.5 text-lg leading-none hover:bg-muted" aria-label={`${t.chat.messageReactions}: ${emoji}`} onClick={() => void setMessageReaction(message, emoji)}>{emoji}</button>
                                   ))}
+                                  <button type="button" className="rounded-lg px-1 py-1.5 text-lg leading-none text-muted-foreground hover:bg-muted" aria-label={locale === 'ar' ? 'إيموجي أكتر' : 'More emoji'} aria-expanded={moreReactions} onClick={() => setMoreReactions((open) => !open)}>＋</button>
                                 </div>
+                                {moreReactions && (
+                                  <div className="grid grid-cols-6 gap-0.5 border-b pb-1" role="group" aria-label={locale === 'ar' ? 'إيموجي إضافية' : 'More reactions'}>
+                                    {MORE_REACTIONS.map((emoji) => (
+                                      <button key={emoji} type="button" className="rounded-lg px-0.5 py-1.5 text-lg leading-none hover:bg-muted" aria-label={`${t.chat.messageReactions}: ${emoji}`} onClick={() => void setMessageReaction(message, emoji)}>{emoji}</button>
+                                    ))}
+                                  </div>
+                                )}
                                 <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setReply(message); setOpenMessageActions(null) }}><Reply className="size-3.5" />{t.chat.reply}</button>
                                 <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { setSelectedMessageIds((current) => new Set(current).add(message.id)); setOpenMessageActions(null) }}><Check className="size-3.5" />{locale === 'ar' ? 'تحديد الرسالة' : 'Select message'}</button>
                                 <button type="button" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs hover:bg-muted" onClick={() => { void copyMessage(message); setOpenMessageActions(null) }}><Copy className="size-3.5" />{t.chat.copyMessage}</button>
